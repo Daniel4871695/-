@@ -1294,11 +1294,38 @@ def user_agent():
 
 
 def load_profile():
-    with open(PROFILE, "r", encoding="utf-8") as f:
-        p = json.load(f)
-    if not p.get("device_id") or not p.get("install_id"):
-        raise RuntimeError("profile.json 缺少 device_id/install_id，请先运行 register.py")
-    return p
+    """
+    取一份可用于签名请求的设备身份。
+
+    优先读 profile.json（老版 register.py 的产物）；
+    没有这个文件（新装、手动删过、已迁到设备池）时，
+    自动从 devices.json 里挑一台未退役、未冷却的设备，
+    这样搜索/目录接口不会因为缺文件直接报错。
+    """
+    if os.path.exists(PROFILE):
+        with open(PROFILE, "r", encoding="utf-8") as f:
+            p = json.load(f)
+        if p.get("device_id") and p.get("install_id"):
+            return p
+
+    try:
+        with open(POOL_PATH, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        now = int(time.time())
+        for d in raw.get("devices", []):
+            if d.get("retired") or not d.get("device_id") or not d.get("identity"):
+                continue
+            if int(d.get("cooldown_until", 0)) > now:
+                continue
+            return {
+                "identity": d["identity"],
+                "device_id": str(d["device_id"]),
+                "install_id": str(d["install_id"]),
+            }
+    except (OSError, ValueError):
+        pass
+
+    raise RuntimeError("没有可用设备：请先让程序注册设备（或删除 devices.json 后重跑）")
 
 
 def device_pairs(profile):
@@ -1604,7 +1631,6 @@ REG_VERSION_NAME = "6.1.7.32"
 REG_VERSION_CODE = 61732
 REGISTER_HOST = "https://log5-applog-lq.fqnovel.com"
 REG_REGISTER_PATH = "/service/2/device_register/"
-REG_PROFILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profile.json")
 REG_CTX = ssl.create_default_context()
 
 REG_DEVICE = {
